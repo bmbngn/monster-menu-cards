@@ -760,10 +760,15 @@ function renderBattle(t, opts = {}) {
     const def = cardDef(inst);
     const pos = handCardPos(i);
     const hovered = !SHOT && isHover(pos.x - pos.w / 2, pos.y - pos.h / 2, pos.w, pos.h);
-    const lifted = hovered || (opts.highlightIndex === i);
+    // highlightIndices/exactIndices are screenshot staging only: they
+    // lift a whole exact combination (e.g. boss 5+4=9) with the same
+    // green glow a single exact-landing card gets automatically.
+    const lifted = hovered || (opts.highlightIndex === i) ||
+      (opts.highlightIndices || []).includes(i);
     const value = effectiveValue(enc, inst);
     const cost = effectiveCost(enc, inst, i);
-    const exact = !enc.over && enc.belly + value === enc.target && cost <= enc.energy;
+    const exact = (!enc.over && enc.belly + value === enc.target && cost <= enc.energy) ||
+      (opts.exactIndices || []).includes(i);
     const hinted = ui.hintIndices.includes(i) && t < ui.hintUntil;
     const cy = pos.y - (lifted ? 44 : 0) - (hinted ? 26 : 0);
     drawCard(ctx, pos.x, cy, pos.w, pos.h, def, {
@@ -777,7 +782,11 @@ function renderBattle(t, opts = {}) {
       action: (p) => playHandCard(i, { x: pos.x, y: cy }),
     });
   });
-  labelPill("Your hand — click a card to feed him", 600, 562, 16);
+  // In staged shots the lifted exact card(s) sit centre-hand, where
+  // this long pill (drawn after the cards) would cover their value
+  // badge and cost orbs; shots use a short pill clear on the left.
+  if (opts.shortHandLabel) labelPill("YOUR HAND", 205, 562, 16);
+  else labelPill("Your hand — click a card to feed him", 600, 562, 16);
 
   // end turn + hint
   addButton(1046, 676, 208, 66, "END TURN", doEndTurn,
@@ -1360,9 +1369,14 @@ function craftedEncounter(guestId, belly, target, handNames, extra = {}) {
   ui.enc = createEncounter({
     seed: 1, guestId, deckId: "bakery",
     hearts: 4, maxHearts: 5, coins: 137, stars: 6,
-    relics: ["big-spoon", "combo-bell", "ice-bucket", "lucky-coin", "sugar-jar"],
+    // No ice-bucket (rival must read as an active saboteur, not a
+    // grey FROZEN statue) and no sugar-jar (its sweet+1 stacked on
+    // Madame Macaron's picky sweet+1, so displayed values no longer
+    // matched the guest rule printed on the panel).
+    relics: ["big-spoon", "combo-bell", "golden-napkin", "lucky-coin", "sequence-ribbon"],
   });
   const enc = ui.enc;
+  enc.rivalFrozen = false;
   enc.belly = belly;
   enc.target = target;
   enc.hand = handNames.map((name) => makeInstance(CARDS.find((c) => c.name === name).id));
@@ -1378,15 +1392,27 @@ function craftedEncounter(guestId, belly, target, handNames, extra = {}) {
 
 function setupShot() {
   if (SHOT === "cover") {
+    // The exact moment, readable in 2 seconds: belly 17/24, "Feed
+    // exactly 7 more!", and ONE centre card showing 7 glowing green
+    // and lifted. Madame Macaron is picky (sweet+1, else-1), so the
+    // displayed values are Cheeseburger 5, Mapo Tofu 5,
+    // Strawberry Cake 7 (exact), Tamarind Soup 4, Hellfire
+    // Platter 8 (the overfill temptation) — four flavors, short
+    // names the fanned neighbours cannot cover, no other exact path.
     craftedEncounter("madame-macaron", 17, 24,
-      ["Strawberry Cake", "Donut Ring", "Berry Tart", "Cupcake", "Wedding Cake"],
+      ["Cheeseburger", "Mapo Tofu", "Strawberry Cake", "Tamarind Soup", "Hellfire Platter"],
       { log: "You serve Berry Tart (+5 sweet bonus) — belly 17/24." });
   } else if (SHOT === "title") {
     ui.screen = "title";
     ui.deckId = "bakery";
   } else if (SHOT === "boss") {
-    craftedEncounter("king-bellymore", 21, 36,
-      ["Birthday Cake", "Cheeseburger", "Mint Scoop", "Lemon Meringue", "French Fries"],
+    // Belly 27/36 = feed exactly 9 more; the lifted green pair in
+    // the middle is the only exact path: Pizza Slice 5 (cost 1)
+    // + Buffalo Wing 4 (cost 1) = 9 inside the 3 energy. The rest
+    // (6, 2, 8) cannot combine to 9. King Bellymore has no value
+    // modifier, so displayed values are the printed base values.
+    craftedEncounter("king-bellymore", 27, 36,
+      ["Mapo Tofu", "Pizza Slice", "Buffalo Wing", "Marshmallow", "Yuzu Cheesecake"],
       { turn: 5, log: "King Bellymore demands EXACTLY 36. His chef is relentless." });
     ui.enc.rivalIntent = { kind: "feed", amount: 6, text: "Feeds him +6" };
   } else if (SHOT === "win") {
@@ -1447,7 +1473,11 @@ function frame() {
     renderBattle(t, {
       coverRibbon: SHOT === "cover",
       bossBanner: SHOT === "boss",
-      highlightIndex: SHOT === "cover" ? 0 : -1,
+      // cover: lift the exact 7 (index 2); boss: lift the exact
+      // 5+4 combination (indices 1,2) with the green exact glow.
+      highlightIndices: SHOT === "cover" ? [2] : SHOT === "boss" ? [1, 2] : [],
+      exactIndices: SHOT === "boss" ? [1, 2] : [],
+      shortHandLabel: SHOT === "cover" || SHOT === "boss",
     });
   }
   else if (ui.screen === "map") renderMap(t);
